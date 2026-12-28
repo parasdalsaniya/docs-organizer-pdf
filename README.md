@@ -11,7 +11,10 @@ Turn photos of documents (Aadhaar, PAN, certificates, anything) into one PDF, ri
 - Crop with a plain rectangle, or drag the four corners to straighten a photo taken at an angle.
 - **Front + back**: put both sides of a card on one page, stacked or side by side, large or at the real card size (85.6 × 54 mm).
 - Join two pages into one, or split them again.
-- Pages are A4 by default. Choose the page size, quality and file name, then download the PDF.
+- Choose A4 with a white border, A4 without a border (the photo fills the sheet, so its edges may be cut), or a
+  page shaped like the photo (no border, nothing cut).
+- Choose the quality and file name, then download the PDF.
+- Download pages as JPG images that look just like the PDF pages: one page, all of them separately, or in one ZIP.
 
 ## Privacy
 

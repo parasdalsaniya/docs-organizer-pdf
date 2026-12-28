@@ -138,12 +138,37 @@ function straighten(base, [a, b, c, d]) {
 
 // ---------- layout, shared by the on-screen preview and the PDF (all in mm) ----------
 
+// The centred part of the photo that is seen when it covers an area of w by h.
+function visiblePart({ out }, w, h) {
+  const pw = Math.min(out.w, out.h * w / h), ph = Math.min(out.h, out.w * h / w);
+  return { x: (out.w - pw) / 2, y: (out.h - ph) / 2, w: pw, h: ph };
+}
+
+// The page shrinks to the photos: no white border, and nothing is cut off.
+function tightLayout(page) {
+  const size = page.photos.map(p => p ? p.out : CARD);
+  if (!page.combo) {
+    const k = A4.w / Math.max(size[0].w, size[0].h), w = size[0].w * k, h = size[0].h * k;
+    return { w, h, boxes: [{ x: 0, y: 0, w, h }] };
+  }
+  if (page.stacked) {
+    const w = page.realSize ? CARD.w : A4.w;
+    const [h0, h1] = size.map(s => s.h * w / s.w);
+    return { w, h: h0 + h1, boxes: [{ x: 0, y: 0, w, h: h0 }, { x: 0, y: h0, w, h: h1 }] };
+  }
+  const w = page.realSize ? 2 * CARD.w : A4.w;
+  const [r0, r1] = size.map(s => s.w / s.h), h = w / (r0 + r1);
+  return { w, h, boxes: [{ x: 0, y: 0, w: r0 * h, h }, { x: r0 * h, y: 0, w: r1 * h, h }] };
+}
+
 function layout(page) {
   const only = page.photos[0];
-  if (!page.combo && $('pageSize').value === 'photo') {
-    const k = A4.w / Math.max(only.out.w, only.out.h);
-    const w = only.out.w * k, h = only.out.h * k;
-    return { w, h, boxes: [{ x: 0, y: 0, w, h }] };
+  const mode = $('pageSize').value;
+  if (mode === 'photo') return tightLayout(page);
+  if (mode === 'fill' && !page.combo) {
+    // The photo covers the whole sheet; whatever does not fit the A4 shape is cut off evenly.
+    const W = only.out.w > only.out.h ? A4.h : A4.w, H = A4.w + A4.h - W;
+    return { w: W, h: H, boxes: [{ x: 0, y: 0, w: W, h: H }] };
   }
   if (!page.combo && only.sheet && isWhole(only)) {
     // An uncropped PDF page already has its own margins, so it fills the A4 sheet.
@@ -152,9 +177,10 @@ function layout(page) {
     return { w: W, h: H, boxes: [{ x: (W - w) / 2, y: (H - h) / 2, w, h }] };
   }
   const cells = [];
-  const iw = A4.w - 2 * MARGIN, ih = A4.h - 2 * MARGIN;
+  const margin = mode === 'fill' ? 0 : MARGIN;   // two sides on one sheet are never cut, only enlarged
+  const iw = A4.w - 2 * margin, ih = A4.h - 2 * margin;
   if (!page.combo) {
-    cells.push({ x: MARGIN, y: MARGIN, w: iw, h: ih });
+    cells.push({ x: margin, y: margin, w: iw, h: ih });
   } else {
     const cw = page.realSize ? CARD.w : page.stacked ? iw : (iw - GAP) / 2;
     const ch = page.realSize ? CARD.h : page.stacked ? (ih - GAP) / 2 : ih;
@@ -214,7 +240,7 @@ function drawPages() {
   $('openOrder').hidden = pages.length < 2;
   $('empty').hidden = pages.length > 0;
   $('count').textContent = ready ? `${ready} પેજ` : 'કોઈ પેજ નથી';
-  $('download').disabled = !ready || busy;
+  $('download').disabled = $('downloadImages').disabled = !ready || busy;
 }
 
 function pageCard(page, i) {
@@ -279,6 +305,15 @@ function pageCard(page, i) {
         drawPages();
       }, 'પછીના પેજ સાથે જોડો', 'cards'));
     }
+  }
+
+  if (page.photos.some(Boolean)) {
+    act.append(button(key('image'), () => saveImage(page), 'ઇમેજ ડાઉનલોડ', 'down'));
+  }
+  if (!page.combo) {
+    const part = visiblePart(page.photos[0], boxes[0].w, boxes[0].h), { out } = page.photos[0];
+    const lost = Math.round(100 * (1 - part.w * part.h / (out.w * out.h)));
+    if (lost > 0) act.prepend(el('p', {}, `ધ્યાન આપો: કિનારીનો ${lost}% ભાગ કપાય છે.`));
   }
 
   return el('li', {},
@@ -447,7 +482,7 @@ async function work(fn) {
   busy = true;
   const key = document.activeElement?.dataset?.key;   // inert drops the focus, so put it back after
   document.body.inert = true;
-  $('download').disabled = true;
+  $('download').disabled = $('downloadImages').disabled = true;
   try {
     await fn();
   } catch (e) {
@@ -463,11 +498,23 @@ async function work(fn) {
 
 // ---------- PDF ----------
 
+const filled = () => pages.filter(p => p.photos.some(Boolean));
+
+// Draws the photo so that it covers the given area of the canvas.
+async function drawPhoto(g, photo, x, y, w, h) {
+  const img = new Image();
+  img.src = photo.out.url;
+  await img.decode();
+  const part = visiblePart(photo, w, h);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, part.x, part.y, part.w, part.h, x, y, w, h);
+}
+
 async function buildPdf() {
   const { dpi, jpeg } = QUALITY[$('quality').value];
   const { jsPDF } = window.jspdf;
   let doc = null;
-  for (const page of pages.filter(p => p.photos.some(Boolean))) {
+  for (const page of filled()) {
     const { w, h, boxes } = layout(page);
     const orientation = w > h ? 'l' : 'p';
     if (doc) doc.addPage([w, h], orientation);
@@ -475,14 +522,9 @@ async function buildPdf() {
     for (const [i, photo] of page.photos.entries()) {
       if (!photo) continue;
       const box = boxes[i];
-      const img = new Image();
-      img.src = photo.out.url;
-      await img.decode();
-      const k = Math.min(1, box.w / 25.4 * dpi / photo.out.w);
-      const c = makeCanvas(photo.out.w * k, photo.out.h * k);
-      const g = c.getContext('2d');
-      g.imageSmoothingQuality = 'high';
-      g.drawImage(img, 0, 0, c.width, c.height);
+      const px = Math.min(box.w / 25.4 * dpi, visiblePart(photo, box.w, box.h).w);
+      const c = makeCanvas(px, px * box.h / box.w);
+      await drawPhoto(c.getContext('2d'), photo, 0, 0, c.width, c.height);
       const bytes = new Uint8Array(await (await toBlob(c, jpeg)).arrayBuffer());
       doc.addImage(bytes, 'JPEG', box.x, box.y, box.w, box.h);
     }
@@ -490,21 +532,134 @@ async function buildPdf() {
   return doc.output('blob');
 }
 
+// The whole page as one JPG, looking just as it does in the PDF.
+async function buildImage(page) {
+  const { dpi, jpeg } = QUALITY[$('quality').value];
+  const { w, h, boxes } = layout(page);
+  const k = dpi / 25.4;
+  const c = makeCanvas(w * k, h * k), g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  for (const [i, photo] of page.photos.entries()) {
+    const b = boxes[i];
+    if (photo) await drawPhoto(g, photo, b.x * k, b.y * k, b.w * k, b.h * k);
+  }
+  const blob = await toBlob(c, jpeg);
+  c.width = c.height = 0;
+  return blob;
+}
+
 const sizeText = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 
-$('download').onclick = () => work(async () => {
-  toast('PDF બને છે…');
-  const blob = await buildPdf();
-  const name = $('fileName').value.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\.pdf$/i, '') || 'documents';
+const baseName = () =>
+  $('fileName').value.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\.pdf$/i, '') || 'documents';
+
+// Page numbers match the ones on screen, padded so that files sort in order.
+const imageName = page =>
+  `${baseName()}-${String(pages.indexOf(page) + 1).padStart(String(pages.length).length, '0')}.jpg`;
+
+function save(blob, name) {
   const url = URL.createObjectURL(blob);
-  const a = el('a', { href: url, download: name + '.pdf' });
+  const a = el('a', { href: url, download: name });
   document.body.append(a);
   document.body.inert = false;
   a.click();
+  document.body.inert = busy;
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  toast(`${name}.pdf તૈયાર છે (${sizeText(blob.size)})`);
+}
+
+$('download').onclick = () => work(async () => {
+  toast('PDF બને છે…');
+  const blob = await buildPdf(), name = baseName() + '.pdf';
+  save(blob, name);
+  toast(`${name} તૈયાર છે (${sizeText(blob.size)})`);
 });
+
+const saveImage = page => work(async () => {
+  toast('ઇમેજ બને છે…');
+  const blob = await buildImage(page), name = imageName(page);
+  save(blob, name);
+  toast(`${name} તૈયાર છે (${sizeText(blob.size)})`);
+});
+
+$('downloadImages').onclick = () => {
+  const ready = filled();
+  if (ready.length === 1) saveImage(ready[0]);
+  else $('images').showModal();
+};
+$('imagesCancel').onclick = () => $('images').close();
+
+$('imagesEach').onclick = () => {
+  $('images').close();
+  work(async () => {
+    const ready = filled();
+    for (const [i, page] of ready.entries()) {
+      toast(`ઇમેજ ${i + 1} / ${ready.length} ડાઉનલોડ થાય છે…`);
+      save(await buildImage(page), imageName(page));
+      await new Promise(ok => setTimeout(ok, 500));   // browsers drop downloads that start all at once
+    }
+    toast(`${ready.length} ઇમેજ ડાઉનલોડ થઈ`);
+  });
+};
+
+$('imagesZip').onclick = () => {
+  $('images').close();
+  work(async () => {
+    const ready = filled(), files = [];
+    for (const [i, page] of ready.entries()) {
+      toast(`ઇમેજ ${i + 1} / ${ready.length} બને છે…`);
+      files.push({ name: imageName(page), blob: await buildImage(page) });
+    }
+    const blob = await makeZip(files), name = baseName() + '.zip';
+    save(blob, name);
+    toast(`${name} તૈયાર છે (${sizeText(blob.size)})`);
+  });
+};
+
+// A plain ZIP without compression, since JPGs do not shrink any further.
+async function makeZip(files) {
+  const parts = [], index = [];
+  let offset = 0;
+  const now = new Date();
+  const time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1;
+  const date = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate();
+  // Each field is [bytes, value].
+  const pack = fields => {
+    const v = new DataView(new ArrayBuffer(fields.reduce((n, f) => n + f[0], 0)));
+    let at = 0;
+    for (const [bytes, value] of fields) {
+      if (bytes === 2) v.setUint16(at, value, true); else v.setUint32(at, value, true);
+      at += bytes;
+    }
+    return v.buffer;
+  };
+  for (const { name, blob } of files) {
+    const label = new TextEncoder().encode(name);
+    const crc = crc32(new Uint8Array(await blob.arrayBuffer()));
+    // Version 2.0, UTF-8 names (0x800), stored; then time, checksum, sizes and lengths.
+    const common = [[2, 20], [2, 0x800], [2, 0], [2, time], [2, date], [4, crc],
+      [4, blob.size], [4, blob.size], [2, label.length], [2, 0]];
+    parts.push(pack([[4, 0x04034b50], ...common]), label, blob);
+    index.push(pack([[4, 0x02014b50], [2, 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]), label);
+    offset += 30 + label.length + blob.size;
+  }
+  const indexSize = index.reduce((n, p) => n + p.byteLength, 0);
+  const end = pack([[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length],
+    [4, indexSize], [4, offset], [2, 0]]);
+  return new Blob([...parts, ...index, end], { type: 'application/zip' });
+}
+
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ n >>> 1 : n >>> 1;
+  return n;
+});
+
+function crc32(bytes) {
+  let c = ~0;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ c >>> 8;
+  return ~c >>> 0;
+}
 
 // ---------- crop screen ----------
 
@@ -787,7 +942,16 @@ $('addCombo').onclick = () => {
   drawPages();
   $('pages').lastElementChild.scrollIntoView({ block: 'center' });
 };
-$('pageSize').onchange = drawPages;
+const PAGE_HELP = {
+  a4: 'આખો ફોટો દેખાય છે અને આજુબાજુ સફેદ જગ્યા રહે છે.',
+  fill: 'ફોટો આખું A4 ભરે છે, એટલે કિનારી થોડી કપાઈ શકે. ફ્રન્ટ + બેક કપાતા નથી, તેથી તેમાં થોડી સફેદ જગ્યા રહી શકે.',
+  photo: 'સફેદ જગ્યા નથી રહેતી અને કંઈ કપાતું નથી, પણ પેજ A4 નથી રહેતું.',
+};
+$('pageSize').onchange = () => {
+  $('pageSizeHelp').textContent = PAGE_HELP[$('pageSize').value];
+  drawPages();
+};
 $('settings').onsubmit = e => e.preventDefault();
+$('pageSizeHelp').textContent = PAGE_HELP[$('pageSize').value];
 window.addEventListener('beforeunload', e => { if (pages.some(p => p.photos.some(Boolean))) e.preventDefault(); });
 drawPages();

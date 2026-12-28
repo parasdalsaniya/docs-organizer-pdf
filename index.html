@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#ffc629">
 <title>Docs Organizer &amp; PDF</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <svg hidden aria-hidden="true">
@@ -30,7 +30,7 @@
 
 <header>
   <h1>Docs Organizer &amp; PDF</h1>
-  <p>ફોટા કે PDF ઉમેરો, પેજ એડિટ કરો અને નવી PDF ડાઉનલોડ કરો. તમારી ફાઇલો તમારા ફોનમાં જ રહે છે, ક્યાંય અપલોડ થતી નથી.</p>
+  <p>ફોટા કે PDF ઉમેરો, પેજ એડિટ કરો અને PDF કે ઇમેજ ડાઉનલોડ કરો. તમારી ફાઇલો તમારા ફોનમાં જ રહે છે, ક્યાંય અપલોડ થતી નથી.</p>
   <div class="add">
     <button id="addPhotos" type="button"><svg><use href="#i-photo"/></svg><span><b>ફોટા ઉમેરો</b><small>દરેક ફોટો એક પેજ</small></span></button>
     <button id="addCamera" type="button"><svg><use href="#i-camera"/></svg><span><b>કેમેરા</b><small>હમણાં ફોટો પાડો</small></span></button>
@@ -49,11 +49,13 @@
   <form id="settings">
     <label for="fileName">ફાઇલનું નામ</label>
     <input id="fileName" type="text" value="documents" maxlength="80" autocomplete="off" spellcheck="false">
-    <label for="pageSize">પેજની સાઇઝ</label>
+    <label for="pageSize">પેજ અને બોર્ડર</label>
     <select id="pageSize">
-      <option value="a4">A4</option>
-      <option value="photo">ફોટા જેટલી (ફ્રન્ટ + બેક A4 રહેશે)</option>
+      <option value="a4">A4, સફેદ બોર્ડર સાથે</option>
+      <option value="fill">A4, બોર્ડર વગર</option>
+      <option value="photo">ફોટા જેટલું પેજ, બોર્ડર વગર</option>
     </select>
+    <p id="pageSizeHelp"></p>
     <label for="quality">ક્વોલિટી</label>
     <select id="quality">
       <option value="high">સૌથી સારી, મોટી ફાઇલ</option>
@@ -65,6 +67,7 @@
 
 <div id="bar">
   <span id="count"></span>
+  <button id="downloadImages" type="button" disabled><svg><use href="#i-photo"/></svg>ઇમેજ</button>
   <button id="download" type="button" disabled><svg><use href="#i-down"/></svg>PDF ડાઉનલોડ</button>
 </div>
 
@@ -97,6 +100,14 @@
   <ol id="orderList"></ol>
 </dialog>
 
+<dialog id="images" aria-labelledby="imagesTitle">
+  <h2 id="imagesTitle">પેજ ઇમેજ તરીકે ડાઉનલોડ કરો</h2>
+  <p>દરેક પેજ PDF માં દેખાય છે તેવી જ એક JPG બનશે.</p>
+  <button type="button" id="imagesEach"><b>અલગ અલગ JPG</b><small>બ્રાઉઝર પૂછે તો એકથી વધુ ડાઉનલોડની મંજૂરી આપો</small></button>
+  <button type="button" id="imagesZip"><b>બધી ઇમેજ એક ZIP માં</b><small>એક જ ફાઇલ ડાઉનલોડ થશે</small></button>
+  <button type="button" id="imagesCancel">રદ કરો</button>
+</dialog>
+
 <dialog id="password" aria-labelledby="passwordTitle">
   <form method="dialog">
     <h2 id="passwordTitle">આ PDF પાસવર્ડવાળી છે</h2>
@@ -118,6 +129,6 @@
 <input id="pickCamera" type="file" accept="image/*" capture="environment" hidden>
 
 <script src="vendor/jspdf-4.2.1.umd.min.js" defer></script>
-<script src="app.js?v=2" defer></script>
+<script src="app.js?v=3" defer></script>
 </body>
 </html>
