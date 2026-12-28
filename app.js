@@ -1,6 +1,6 @@
 'use strict';
 
-/* Everything here runs in the browser. Photos are held in memory only and are gone when the tab closes. */
+/* Everything here runs in the browser. Photos and PDFs are held in memory only and are gone when the tab closes. */
 
 const $ = id => document.getElementById(id);
 const A4 = { w: 210, h: 297 };
@@ -12,9 +12,11 @@ const QUALITY = {
   medium: { dpi: 200, jpeg: 0.8 },
   low:    { dpi: 120, jpeg: 0.6 },
 };
+const PDFJS = new URL('vendor/pdfjs-6.5.438/', document.baseURI).href;
 const FULL = () => [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 /* page: { id, combo, stacked, realSize, photos: [photo|null, ...] }
+   A page of an uploaded PDF is a photo with sheet: true.
    photo: { src: Blob, rot: 0..3, quad: 4 corners (0..1, on the rotated photo), free, out: { url, w, h } } */
 let pages = [];
 let nextId = 1;
@@ -54,10 +56,16 @@ async function importPhoto(file) {
   g.fillRect(0, 0, c.width, c.height);
   g.imageSmoothingQuality = 'high';
   g.drawImage(img, 0, 0, c.width, c.height);
-  const photo = { src: await toBlob(c, 0.94), rot: 0, quad: FULL(), free: false, out: null };
-  await renderPhoto(photo);
-  return photo;
+  return photoFrom(c);
 }
+
+async function photoFrom(canvas, sheet = false) {
+  const src = await toBlob(canvas, 0.94);
+  const out = { url: URL.createObjectURL(src), w: canvas.width, h: canvas.height };
+  return { src, rot: 0, quad: FULL(), free: false, sheet, out };
+}
+
+const isWhole = photo => photo.quad.flat().join() === FULL().flat().join();
 
 async function rotatedCanvas(photo) {
   const img = await loadImage(photo.src);
@@ -137,6 +145,12 @@ function layout(page) {
     const w = only.out.w * k, h = only.out.h * k;
     return { w, h, boxes: [{ x: 0, y: 0, w, h }] };
   }
+  if (!page.combo && only.sheet && isWhole(only)) {
+    // An uncropped PDF page already has its own margins, so it fills the A4 sheet.
+    const W = only.out.w > only.out.h ? A4.h : A4.w, H = A4.w + A4.h - W;
+    const k = Math.min(W / only.out.w, H / only.out.h), w = only.out.w * k, h = only.out.h * k;
+    return { w: W, h: H, boxes: [{ x: (W - w) / 2, y: (H - h) / 2, w, h }] };
+  }
   const cells = [];
   const iw = A4.w - 2 * MARGIN, ih = A4.h - 2 * MARGIN;
   if (!page.combo) {
@@ -197,6 +211,7 @@ function drawPages() {
   $('pages').replaceChildren(...pages.map(pageCard));
   if (focused) $('pages').querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
   const ready = pages.filter(p => p.photos.some(Boolean)).length;
+  $('openOrder').hidden = pages.length < 2;
   $('empty').hidden = pages.length > 0;
   $('count').textContent = ready ? `${ready} પેજ` : 'કોઈ પેજ નથી';
   $('download').disabled = !ready || busy;
@@ -228,8 +243,8 @@ function pageCard(page, i) {
 
   const key = name => `${page.id}-${name}`;
   const move = d => () => { pages.splice(i, 1); pages.splice(i + d, 0, page); drawPages(); };
-  const prev = button(key('prev'), move(-1), 'પેજ આગળ લો', 'prev', false);
-  const next = button(key('next'), move(1), 'પેજ પાછળ લો', 'next', false);
+  const prev = button(key('prev'), move(-1), 'પેજ ઉપર લો', 'up', false);
+  const next = button(key('next'), move(1), 'પેજ નીચે લો', 'dn', false);
   prev.disabled = i === 0;
   next.disabled = i === pages.length - 1;
 
@@ -294,7 +309,7 @@ function pick(input, fn) {
   input.click();
 }
 
-for (const input of [$('pickMany'), $('pickCamera')]) {
+for (const input of [$('pickMany'), $('pickCamera'), $('pickPdf')]) {
   input.onchange = () => { const files = [...input.files]; if (files.length) onPicked(files); };
 }
 
@@ -325,6 +340,107 @@ const pickFor = (page, side, camera) => pick($(camera ? 'pickCamera' : 'pickMany
     if (s >= 0) page.photos[s] = photo;
     else pages.push(newPage([photo]));
   }));
+
+// ---------- uploaded PDFs ----------
+
+let pdfjs = null;
+
+async function loadPdfjs() {
+  if (!pdfjs) {
+    const lib = await import(PDFJS + 'pdf.min.mjs');
+    lib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+    pdfjs = lib;
+  }
+  return pdfjs;
+}
+
+// Resolves to the password, or null when the person cancels.
+function askPassword(fileName, wrong) {
+  const box = $('password'), input = $('passwordInput');
+  $('passwordFile').textContent = fileName;
+  $('passwordWrong').hidden = !wrong;
+  $('passwordShow').checked = false;
+  input.type = 'password';
+  input.value = '';
+  document.body.inert = false;   // a dialog inside an inert body cannot be used
+  $('toast').hidden = true;
+  box.returnValue = '';
+  box.showModal();
+  input.focus();
+  return new Promise(ok => {
+    box.onclose = () => {
+      document.body.inert = busy;
+      const value = input.value;
+      input.value = '';
+      ok(box.returnValue === 'ok' ? value : null);
+    };
+  });
+}
+$('password').querySelector('form').onsubmit = e => { e.preventDefault(); $('password').close('ok'); };
+$('passwordCancel').onclick = () => $('password').close('');
+$('passwordShow').onchange = e => { $('passwordInput').type = e.target.checked ? 'text' : 'password'; };
+
+async function importPdf(file) {
+  const lib = await loadPdfjs();
+  const task = lib.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    cMapUrl: PDFJS + 'cmaps/',
+    iccUrl: PDFJS + 'iccs/',
+    standardFontDataUrl: PDFJS + 'standard_fonts/',
+    wasmUrl: PDFJS + 'wasm/',
+    disableWorkerRendering: true,
+  });
+  let cancelled = false;
+  task.onPassword = async (retry, reason) => {
+    const value = await askPassword(file.name, reason === lib.PasswordResponses.INCORRECT_PASSWORD);
+    if (value === null) {
+      cancelled = true;
+      task.destroy();
+    } else {
+      toast('PDF ખૂલે છે…');
+      retry(value);
+    }
+  };
+  try {
+    const doc = await task.promise;
+    for (let n = 1; n <= doc.numPages; n++) {
+      toast(`PDF પેજ ${n} / ${doc.numPages} ઉમેરાય છે…`);
+      const page = await doc.getPage(n);
+      const size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: MAX_SIDE / Math.max(size.width, size.height) });
+      const canvas = makeCanvas(viewport.width, viewport.height);
+      await page.render({ canvas, viewport, background: '#fff' }).promise;
+      pages.push(newPage([await photoFrom(canvas, true)]));
+      canvas.width = canvas.height = 0;   // frees the memory at once on iPhones
+      page.cleanup();
+    }
+    return doc.numPages;
+  } catch (e) {
+    if (cancelled) return 0;
+    throw e;
+  } finally {
+    await task.destroy();
+  }
+}
+
+const addPdfs = files => work(async () => {
+  let added = 0, failed = 0;
+  toast('PDF ખૂલે છે…');
+  for (const file of files) {
+    const before = pages.length;
+    try {
+      added += await importPdf(file);
+    } catch (e) {
+      console.error(e);
+      failed++;
+      added += pages.length - before;
+    }
+    drawPages();
+  }
+  const done = added ? `${added} પેજ ઉમેરાયા. ` : '';
+  if (failed) toast(`${done}${failed} PDF પૂરી ખૂલી નહીં. ફાઇલ બરાબર છે કે નહીં તે તપાસો.`);
+  else toast(done || 'PDF ઉમેરી નથી');
+});
 
 async function work(fn) {
   if (busy) return;
@@ -407,14 +523,15 @@ async function openCrop(photo) {
   fitCrop();
 }
 
-const closeCrop = () => history.back();
+const closeScreen = () => history.back();
 
 window.addEventListener('popstate', () => {
-  if (!crop) return;
   crop = null;
-  $('crop').close();
+  for (const id of ['crop', 'order']) if ($(id).open) $(id).close();
 });
-$('crop').addEventListener('cancel', e => { e.preventDefault(); closeCrop(); });
+for (const id of ['crop', 'order']) {
+  $(id).addEventListener('cancel', e => { e.preventDefault(); closeScreen(); });
+}
 
 function fitCrop() {
   if (!crop) return;
@@ -553,7 +670,7 @@ $('modeRect').onclick = () => {
   drawCrop();
 };
 $('cropReset').onclick = () => { crop.draft.quad = FULL(); drawCrop(); };
-$('cropCancel').onclick = closeCrop;
+$('cropCancel').onclick = closeScreen;
 $('cropRotate').onclick = () => {
   const old = crop.base, c = makeCanvas(old.height, old.width), g = c.getContext('2d');
   g.translate(c.width, 0);
@@ -566,12 +683,83 @@ $('cropRotate').onclick = () => {
 };
 $('cropDone').onclick = () => {
   const { photo, draft } = crop;
-  closeCrop();
+  closeScreen();
   work(async () => {
     Object.assign(photo, draft);
     await renderPhoto(photo);
   });
 };
+
+// ---------- page order screen ----------
+
+function orderRow(page) {
+  const thumb = el('div', { className: page.combo ? 'thumb two' : 'thumb' },
+    ...page.photos.filter(Boolean).map(p => el('img', { src: p.out.url, alt: '' })));
+  const row = el('li', {}, thumb, el('b'));
+  const step = d => () => {
+    const other = d < 0 ? row.previousElementSibling : row.nextElementSibling;
+    if (!other) return;
+    // Moving the neighbour, not this row, keeps the focus and any drag on this row alive.
+    if (d < 0) row.after(other); else row.before(other);
+    saveOrder();
+    row.scrollIntoView({ block: 'nearest' });
+  };
+  const grip = button('', null, 'ખેંચીને ખસેડો', 'grip', false);
+  grip.className = 'grip';
+  grip.tabIndex = -1;   // keyboard users have the arrows
+  grip.onpointerdown = e => startRowDrag(e, row, grip);
+  row.append(button('', step(-1), 'ઉપર લો', 'up', false), button('', step(1), 'નીચે લો', 'dn', false), grip);
+  row.page = page;
+  return row;
+}
+
+function saveOrder() {
+  const rows = [...$('orderList').children];
+  pages = rows.map(r => r.page);
+  rows.forEach((r, i) => {
+    r.querySelector('b').textContent = `પેજ ${i + 1}`;
+    const [up, down] = r.querySelectorAll('button');
+    up.disabled = i === 0;
+    down.disabled = i === rows.length - 1;
+  });
+}
+
+function startRowDrag(e, row, grip) {
+  if (e.button) return;
+  e.preventDefault();
+  const list = $('orderList');
+  let y = e.clientY, active = true;
+  grip.setPointerCapture(e.pointerId);
+  row.classList.add('held');
+  grip.onpointermove = m => { y = m.clientY; };
+  grip.onpointerup = grip.onpointercancel = () => {
+    active = false;
+    grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+    row.classList.remove('held');
+  };
+  const tick = () => {
+    const box = list.getBoundingClientRect(), edge = 48;
+    if (y < box.top + edge) list.scrollTop -= 8;
+    else if (y > box.bottom - edge) list.scrollTop += 8;
+    const middle = r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; };
+    let moved = false, other;
+    while ((other = row.previousElementSibling) && y < middle(other)) { row.after(other); moved = true; }
+    while ((other = row.nextElementSibling) && y > middle(other)) { row.before(other); moved = true; }
+    if (moved) saveOrder();
+    if (active) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+$('openOrder').onclick = () => {
+  if (busy) return;
+  $('orderList').replaceChildren(...pages.map(orderRow));
+  saveOrder();
+  $('order').showModal();
+  history.pushState({ order: true }, '');
+};
+$('orderDone').onclick = closeScreen;
+$('order').addEventListener('close', () => { $('orderList').replaceChildren(); drawPages(); });
 
 // ---------- messages ----------
 
@@ -592,6 +780,7 @@ function toast(text, { undo, expire } = {}) {
 // ---------- start ----------
 
 $('addPhotos').onclick = () => pick($('pickMany'), addSingles);
+$('addPdf').onclick = () => pick($('pickPdf'), addPdfs);
 $('addCamera').onclick = () => pick($('pickCamera'), addSingles);
 $('addCombo').onclick = () => {
   pages.push(newPage([null, null], true));

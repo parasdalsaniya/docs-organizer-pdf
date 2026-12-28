@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- connect-src 'none': the browser itself blocks this page from sending photos anywhere. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<meta name="description" content="આધાર, પાન કે કોઈ પણ ડોક્યુમેન્ટના ફોટામાંથી PDF બનાવો. ફોટા તમારા ફોનમાં જ રહે છે.">
+<!-- 'self' only: the browser itself blocks this page from sending documents to any other site.
+     'wasm-unsafe-eval' lets PDF.js run its bundled decoders for scanned PDFs. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="આધાર, પાન કે કોઈ પણ ડોક્યુમેન્ટના ફોટામાંથી PDF બનાવો અને હાલની PDF ના પેજ એડિટ કરો. ફાઇલો તમારા ફોનમાં જ રહે છે.">
 <meta name="theme-color" content="#ffc629">
 <title>Docs Organizer &amp; PDF</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <svg hidden aria-hidden="true">
@@ -18,25 +19,30 @@
   <symbol id="i-cards" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="8" rx="1.5"/><rect x="4" y="13" width="16" height="8" rx="1.5"/></symbol>
   <symbol id="i-crop" viewBox="0 0 24 24"><path d="M7 2v15h15M2 7h15v15"/></symbol>
   <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.800M20 3v5h-5"/></symbol>
-  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
-  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5M5.5 11L12 4.5l6.5 6.5"/></symbol>
+  <symbol id="i-dn" viewBox="0 0 24 24"><path d="M12 4v15M5.5 13l6.5 6.5 6.5-6.5"/></symbol>
+  <symbol id="i-order" viewBox="0 0 24 24"><path d="M7 20V5M3.5 8.5L7 5l3.5 3.5M17 4v15M13.5 15.5L17 19l3.5-3.5"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M6.5 10l5.5 5.5 5.5-5.5M4 20h16"/></symbol>
 </svg>
 
 <header>
   <h1>Docs Organizer &amp; PDF</h1>
-  <p>ડોક્યુમેન્ટના ફોટા ઉમેરો, ક્રોપ કરો અને PDF ડાઉનલોડ કરો. ફોટા તમારા ફોનમાં જ રહે છે, ક્યાંય અપલોડ થતા નથી.</p>
+  <p>ફોટા કે PDF ઉમેરો, પેજ એડિટ કરો અને નવી PDF ડાઉનલોડ કરો. તમારી ફાઇલો તમારા ફોનમાં જ રહે છે, ક્યાંય અપલોડ થતી નથી.</p>
   <div class="add">
     <button id="addPhotos" type="button"><svg><use href="#i-photo"/></svg><span><b>ફોટા ઉમેરો</b><small>દરેક ફોટો એક પેજ</small></span></button>
     <button id="addCamera" type="button"><svg><use href="#i-camera"/></svg><span><b>કેમેરા</b><small>હમણાં ફોટો પાડો</small></span></button>
+    <button id="addPdf" type="button"><svg><use href="#i-pdf"/></svg><span><b>PDF ઉમેરો</b><small>તેના પેજ એડિટ કરો</small></span></button>
     <button id="addCombo" type="button"><svg><use href="#i-cards"/></svg><span><b>ફ્રન્ટ + બેક</b><small>બંને સાઇડ એક પેજમાં</small></span></button>
   </div>
 </header>
 
 <main>
   <section id="pagesArea" aria-label="PDF ના પેજ">
-    <p id="empty">હજી કોઈ પેજ નથી. ઉપરથી ફોટા ઉમેરો, અથવા આધાર કાર્ડ માટે “ફ્રન્ટ + બેક” દબાવો.</p>
+    <p id="empty">હજી કોઈ પેજ નથી. ઉપરથી ફોટા કે PDF ઉમેરો, અથવા આધાર કાર્ડ માટે “ફ્રન્ટ + બેક” દબાવો.</p>
+    <button id="openOrder" type="button" hidden><svg><use href="#i-order"/></svg>પેજનો ઓર્ડર બદલો</button>
     <ol id="pages"></ol>
   </section>
 
@@ -82,10 +88,36 @@
   </div>
 </dialog>
 
+<dialog id="order" aria-labelledby="orderTitle">
+  <div class="top">
+    <h2 id="orderTitle">પેજનો ઓર્ડર</h2>
+    <button type="button" id="orderDone">થઈ ગયું</button>
+  </div>
+  <p>જમણી બાજુનું નિશાન પકડીને પેજ ઉપર-નીચે ખેંચો, અથવા તીર દબાવો.</p>
+  <ol id="orderList"></ol>
+</dialog>
+
+<dialog id="password" aria-labelledby="passwordTitle">
+  <form method="dialog">
+    <h2 id="passwordTitle">આ PDF પાસવર્ડવાળી છે</h2>
+    <p id="passwordFile"></p>
+    <label for="passwordInput">પાસવર્ડ</label>
+    <input id="passwordInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label class="show"><input id="passwordShow" type="checkbox"> પાસવર્ડ બતાવો</label>
+    <p id="passwordWrong" role="alert" hidden>પાસવર્ડ ખોટો છે. ફરી લખો.</p>
+    <p>ઈ-આધારનો પાસવર્ડ: નામના પહેલા 4 અક્ષર (કેપિટલમાં) અને જન્મનું વર્ષ. ડાઉનલોડ થતી નવી PDF પર પાસવર્ડ નહીં હોય.</p>
+    <div class="row">
+      <button type="button" id="passwordCancel">રદ કરો</button>
+      <button id="passwordOk">ખોલો</button>
+    </div>
+  </form>
+</dialog>
+
+<input id="pickPdf" type="file" accept="application/pdf,.pdf" multiple hidden>
 <input id="pickMany" type="file" accept="image/*" multiple hidden>
 <input id="pickCamera" type="file" accept="image/*" capture="environment" hidden>
 
 <script src="vendor/jspdf-4.2.1.umd.min.js" defer></script>
-<script src="app.js" defer></script>
+<script src="app.js?v=2" defer></script>
 </body>
 </html>
