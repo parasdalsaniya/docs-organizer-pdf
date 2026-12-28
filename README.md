@@ -10,6 +10,8 @@ Turn photos of documents (Aadhaar, PAN, certificates, anything) into one PDF, ri
 - Change the page order by dragging, or with the up and down arrows.
 - Crop with a plain rectangle, or drag the four corners to straighten a photo taken at an angle.
 - **Front + back**: put both sides of a card on one page, stacked or side by side, large or at the real card size (85.6 × 54 mm).
+- On a computer, drag files in: drop a photo on a page to put it on that page, or elsewhere to add new pages.
+- Change or remove any photo, and swap the front and back of a card.
 - Join two pages into one, or split them again.
 - Choose A4 with a white border, A4 without a border (the photo fills the sheet, so its edges may be cut), or a
   page shaped like the photo (no border, nothing cut).

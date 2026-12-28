@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="gu">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- 'self' only: the browser itself blocks this page from sending documents to any other site.
      'wasm-unsafe-eval' lets PDF.js run its bundled decoders for scanned PDFs. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="description" content="આધાર, પાન કે કોઈ પણ ડોક્યુમેન્ટના ફોટામાંથી PDF બનાવો અને હાલની PDF ના પેજ એડિટ કરો. ફાઇલો તમારા ફોનમાં જ રહે છે.">
+<meta name="description" content="Turn photos of Aadhaar, PAN or any other document into a PDF, and edit the pages of existing PDFs. Your files stay on your device.">
 <meta name="theme-color" content="#ffc629">
 <title>Docs Organizer &amp; PDF</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <svg hidden aria-hidden="true">
@@ -30,53 +30,54 @@
 
 <header>
   <h1>Docs Organizer &amp; PDF</h1>
-  <p>ફોટા કે PDF ઉમેરો, પેજ એડિટ કરો અને PDF કે ઇમેજ ડાઉનલોડ કરો. તમારી ફાઇલો તમારા ફોનમાં જ રહે છે, ક્યાંય અપલોડ થતી નથી.</p>
+  <p>Add photos or PDFs, edit the pages, then download a PDF or images. Your files stay on your device and are never uploaded.</p>
   <div class="add">
-    <button id="addPhotos" type="button"><svg><use href="#i-photo"/></svg><span><b>ફોટા ઉમેરો</b><small>દરેક ફોટો એક પેજ</small></span></button>
-    <button id="addCamera" type="button"><svg><use href="#i-camera"/></svg><span><b>કેમેરા</b><small>હમણાં ફોટો પાડો</small></span></button>
-    <button id="addPdf" type="button"><svg><use href="#i-pdf"/></svg><span><b>PDF ઉમેરો</b><small>તેના પેજ એડિટ કરો</small></span></button>
-    <button id="addCombo" type="button"><svg><use href="#i-cards"/></svg><span><b>ફ્રન્ટ + બેક</b><small>બંને સાઇડ એક પેજમાં</small></span></button>
+    <button id="addPhotos" type="button"><svg><use href="#i-photo"/></svg><span><b>Add photos</b><small>One page per photo</small></span></button>
+    <button id="addCamera" type="button"><svg><use href="#i-camera"/></svg><span><b>Camera</b><small>Take a photo now</small></span></button>
+    <button id="addPdf" type="button"><svg><use href="#i-pdf"/></svg><span><b>Add PDF</b><small>Edit its pages</small></span></button>
+    <button id="addCombo" type="button"><svg><use href="#i-cards"/></svg><span><b>Front + back</b><small>Both sides on one page</small></span></button>
   </div>
 </header>
 
 <main>
-  <section id="pagesArea" aria-label="PDF ના પેજ">
-    <p id="empty">હજી કોઈ પેજ નથી. ઉપરથી ફોટા કે PDF ઉમેરો, અથવા આધાર કાર્ડ માટે “ફ્રન્ટ + બેક” દબાવો.</p>
-    <button id="openOrder" type="button" hidden><svg><use href="#i-order"/></svg>પેજનો ઓર્ડર બદલો</button>
+  <section id="pagesArea" aria-label="PDF pages">
+    <p id="empty">No pages yet. Add photos or a PDF above, or tap “Front + back” for a card such as Aadhaar.<span class="mouse"> You can also drag files here from your computer.</span></p>
+    <button id="openOrder" type="button" hidden><svg><use href="#i-order"/></svg>Change page order</button>
     <ol id="pages"></ol>
   </section>
 
   <form id="settings">
-    <label for="fileName">ફાઇલનું નામ</label>
+    <label for="fileName">File name</label>
     <input id="fileName" type="text" value="documents" maxlength="80" autocomplete="off" spellcheck="false">
-    <label for="pageSize">પેજ અને બોર્ડર</label>
+    <label for="pageSize">Page and border</label>
     <select id="pageSize">
-      <option value="a4">A4, સફેદ બોર્ડર સાથે</option>
-      <option value="fill">A4, બોર્ડર વગર</option>
-      <option value="photo">ફોટા જેટલું પેજ, બોર્ડર વગર</option>
+      <option value="a4">A4, with white border</option>
+      <option value="fill">A4, no border</option>
+      <option value="photo">Page fits the photo, no border</option>
     </select>
     <p id="pageSizeHelp"></p>
-    <label for="quality">ક્વોલિટી</label>
+    <label for="quality">Quality</label>
     <select id="quality">
-      <option value="high">સૌથી સારી, મોટી ફાઇલ</option>
-      <option value="medium" selected>સારી, મધ્યમ ફાઇલ</option>
-      <option value="low">નાની ફાઇલ, ફોર્મમાં અપલોડ માટે</option>
+      <option value="high">Best, large file</option>
+      <option value="medium" selected>Good, medium file</option>
+      <option value="low">Small file, for online forms</option>
     </select>
   </form>
 </main>
 
 <div id="bar">
   <span id="count"></span>
-  <button id="downloadImages" type="button" disabled><svg><use href="#i-photo"/></svg>ઇમેજ</button>
-  <button id="download" type="button" disabled><svg><use href="#i-down"/></svg>PDF ડાઉનલોડ</button>
+  <button id="downloadImages" type="button" disabled><svg><use href="#i-photo"/></svg>Images</button>
+  <button id="download" type="button" disabled><svg><use href="#i-down"/></svg>Download PDF</button>
 </div>
 
-<div id="toast" role="status" aria-live="polite" hidden><span></span><button type="button" hidden>પાછું લાવો</button></div>
+<div id="dropHint" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden><span></span><button type="button" hidden>Undo</button></div>
 
-<dialog id="crop" aria-label="ફોટો ક્રોપ કરો">
-  <div class="modes" role="group" aria-label="ક્રોપની રીત">
-    <button type="button" id="modeRect" aria-pressed="true">સીધું ક્રોપ</button>
-    <button type="button" id="modeQuad" aria-pressed="false">ત્રાંસો ફોટો સીધો કરો</button>
+<dialog id="crop" aria-label="Crop photo">
+  <div class="modes" role="group" aria-label="Crop mode">
+    <button type="button" id="modeRect" aria-pressed="true">Rectangle</button>
+    <button type="button" id="modeQuad" aria-pressed="false">Straighten corners</button>
   </div>
   <div id="stage">
     <canvas id="cropCanvas"></canvas>
@@ -84,51 +85,59 @@
     <canvas id="loupe" width="120" height="120" hidden></canvas>
   </div>
   <div class="tools">
-    <button type="button" id="cropCancel">રદ કરો</button>
-    <button type="button" id="cropRotate" aria-label="ફેરવો"><svg><use href="#i-rotate"/></svg></button>
-    <button type="button" id="cropReset">આખો ફોટો</button>
-    <button type="button" id="cropDone">થઈ ગયું</button>
+    <button type="button" id="cropCancel">Cancel</button>
+    <button type="button" id="cropRotate" aria-label="Rotate"><svg><use href="#i-rotate"/></svg></button>
+    <button type="button" id="cropReset">Whole photo</button>
+    <button type="button" id="cropDone">Done</button>
   </div>
 </dialog>
 
 <dialog id="order" aria-labelledby="orderTitle">
   <div class="top">
-    <h2 id="orderTitle">પેજનો ઓર્ડર</h2>
-    <button type="button" id="orderDone">થઈ ગયું</button>
+    <h2 id="orderTitle">Page order</h2>
+    <button type="button" id="orderDone">Done</button>
   </div>
-  <p>જમણી બાજુનું નિશાન પકડીને પેજ ઉપર-નીચે ખેંચો, અથવા તીર દબાવો.</p>
+  <p>Drag a page by the handle on its right, or use the arrows.</p>
   <ol id="orderList"></ol>
 </dialog>
 
 <dialog id="images" aria-labelledby="imagesTitle">
-  <h2 id="imagesTitle">પેજ ઇમેજ તરીકે ડાઉનલોડ કરો</h2>
-  <p>દરેક પેજ PDF માં દેખાય છે તેવી જ એક JPG બનશે.</p>
-  <button type="button" id="imagesEach"><b>અલગ અલગ JPG</b><small>બ્રાઉઝર પૂછે તો એકથી વધુ ડાઉનલોડની મંજૂરી આપો</small></button>
-  <button type="button" id="imagesZip"><b>બધી ઇમેજ એક ZIP માં</b><small>એક જ ફાઇલ ડાઉનલોડ થશે</small></button>
-  <button type="button" id="imagesCancel">રદ કરો</button>
+  <h2 id="imagesTitle">Download pages as images</h2>
+  <p>Each page becomes one JPG that looks just as it does in the PDF.</p>
+  <button type="button" id="imagesEach"><b>Separate JPGs</b><small>If the browser asks, allow multiple downloads</small></button>
+  <button type="button" id="imagesZip"><b>All images in one ZIP</b><small>Downloads a single file</small></button>
+  <button type="button" id="imagesCancel">Cancel</button>
 </dialog>
 
 <dialog id="password" aria-labelledby="passwordTitle">
   <form method="dialog">
-    <h2 id="passwordTitle">આ PDF પાસવર્ડવાળી છે</h2>
+    <h2 id="passwordTitle">This PDF has a password</h2>
     <p id="passwordFile"></p>
-    <label for="passwordInput">પાસવર્ડ</label>
+    <label for="passwordInput">Password</label>
     <input id="passwordInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <label class="show"><input id="passwordShow" type="checkbox"> પાસવર્ડ બતાવો</label>
-    <p id="passwordWrong" role="alert" hidden>પાસવર્ડ ખોટો છે. ફરી લખો.</p>
-    <p>ઈ-આધારનો પાસવર્ડ: નામના પહેલા 4 અક્ષર (કેપિટલમાં) અને જન્મનું વર્ષ. ડાઉનલોડ થતી નવી PDF પર પાસવર્ડ નહીં હોય.</p>
+    <label class="show"><input id="passwordShow" type="checkbox"> Show password</label>
+    <p id="passwordWrong" role="alert" hidden>Wrong password. Try again.</p>
+    <p>For e-Aadhaar, it is the first 4 letters of the name in capitals plus the year of birth. The new PDF you download will not have a password.</p>
     <div class="row">
-      <button type="button" id="passwordCancel">રદ કરો</button>
-      <button id="passwordOk">ખોલો</button>
+      <button type="button" id="passwordCancel">Cancel</button>
+      <button id="passwordOk">Open</button>
     </div>
   </form>
 </dialog>
 
 <input id="pickPdf" type="file" accept="application/pdf,.pdf" multiple hidden>
+<dialog id="change" aria-labelledby="changeTitle">
+  <h2 id="changeTitle">Change photo</h2>
+  <button type="button" id="changeGallery"><b>Choose from gallery</b></button>
+  <button type="button" id="changeCamera"><b>Take a photo</b></button>
+  <button type="button" id="changeCancel">Cancel</button>
+</dialog>
+
+<input id="pickOne" type="file" accept="image/*" hidden>
 <input id="pickMany" type="file" accept="image/*" multiple hidden>
 <input id="pickCamera" type="file" accept="image/*" capture="environment" hidden>
 
 <script src="vendor/jspdf-4.2.1.umd.min.js" defer></script>
-<script src="app.js?v=3" defer></script>
+<script src="app.js?v=4" defer></script>
 </body>
 </html>

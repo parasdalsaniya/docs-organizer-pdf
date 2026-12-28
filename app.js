@@ -226,11 +226,11 @@ function icon(name) {
 function button(key, onclick, label, iconName, showText = true) {
   const b = el('button', { type: 'button', key, onclick, aria: label });
   if (iconName) b.append(icon(iconName));
-  if (showText) b.append(label);
+  if (showText) b.append(showText === true ? label : showText);   // a string is a shorter visible name
   return b;
 }
 
-const SIDE = ['ફ્રન્ટ', 'બેક'];
+const SIDE = ['Front', 'Back'];
 
 function drawPages() {
   const focused = document.activeElement?.dataset?.key;
@@ -239,7 +239,7 @@ function drawPages() {
   const ready = pages.filter(p => p.photos.some(Boolean)).length;
   $('openOrder').hidden = pages.length < 2;
   $('empty').hidden = pages.length > 0;
-  $('count').textContent = ready ? `${ready} પેજ` : 'કોઈ પેજ નથી';
+  $('count').textContent = ready ? count(ready, 'page') : 'No pages';
   $('download').disabled = $('downloadImages').disabled = !ready || busy;
 }
 
@@ -249,16 +249,16 @@ function pageCard(page, i) {
   sheet.style.aspectRatio = `${w} / ${h}`;
   boxes.forEach((box, s) => {
     const photo = page.photos[s];
-    const side = page.combo ? SIDE[s] + ' ' : '';
+    const side = page.combo ? SIDE[s].toLowerCase() + ' ' : '';
     let node;
     if (photo) {
-      node = button(`${page.id}-photo${s}`, () => openCrop(photo), side + 'ફોટો ક્રોપ કરો', null, false);
+      node = button(`${page.id}-photo${s}`, () => openCrop(photo), `Crop ${side}photo`, null, false);
       node.className = 'photo';
-      node.append(el('img', { src: photo.out.url, alt: '' }));
+      node.append(el('img', { src: photo.out.url, alt: '', draggable: false }));
     } else {
       node = el('div', { className: 'slot' }, SIDE[s], el('div', {},
-        button(`${page.id}-pick${s}`, () => pickFor(page, s, false), SIDE[s] + ' ફોટો પસંદ કરો', 'photo', false),
-        button(`${page.id}-cam${s}`, () => pickFor(page, s, true), SIDE[s] + ' ફોટો પાડો', 'camera', false)));
+        button(`${page.id}-pick${s}`, () => pickFor(page, s, false), `Choose ${side}photo`, 'photo', false),
+        button(`${page.id}-cam${s}`, () => pickFor(page, s, true), `Take ${side}photo`, 'camera', false)));
     }
     Object.assign(node.style, {
       left: box.x / w * 100 + '%', top: box.y / h * 100 + '%',
@@ -269,56 +269,67 @@ function pageCard(page, i) {
 
   const key = name => `${page.id}-${name}`;
   const move = d => () => { pages.splice(i, 1); pages.splice(i + d, 0, page); drawPages(); };
-  const prev = button(key('prev'), move(-1), 'પેજ ઉપર લો', 'up', false);
-  const next = button(key('next'), move(1), 'પેજ નીચે લો', 'dn', false);
+  const prev = button(key('prev'), move(-1), 'Move page up', 'up', false);
+  const next = button(key('next'), move(1), 'Move page down', 'dn', false);
   prev.disabled = i === 0;
   next.disabled = i === pages.length - 1;
 
   const act = el('div', { className: 'act' });
   if (page.combo) {
-    page.photos.forEach((photo, s) => photo &&
-      act.append(button(key('crop' + s), () => openCrop(photo), SIDE[s] + ' ક્રોપ', 'crop')));
+    page.photos.forEach((photo, s) => {
+      if (!photo) return;
+      const name = SIDE[s].toLowerCase();
+      act.append(el('div', { className: 'side' }, el('b', {}, SIDE[s]),
+        button(key('crop' + s), () => openCrop(photo), `Crop ${name} photo`, null, 'Crop'),
+        button(key('change' + s), () => changePhoto(photo), `Change ${name} photo`, null, 'Change'),
+        button(key('remove' + s), () => removePhoto(page, s), `Remove ${name} photo`, null, 'Remove')));
+    });
+    if (page.photos.some(Boolean)) {
+      act.append(button(key('swap'), () => { page.photos.reverse(); drawPages(); }, 'Swap front and back', 'order'));
+    }
     act.append(
       button(key('stack'), () => { page.stacked = !page.stacked; drawPages(); },
-        page.stacked ? 'બાજુ-બાજુમાં ગોઠવો' : 'ઉપર-નીચે ગોઠવો'));
+        page.stacked ? 'Place side by side' : 'Place one above the other'));
     if (page.photos.every(Boolean)) {
       act.append(button(key('real'), () => { page.realSize = !page.realSize; drawPages(); },
-        page.realSize ? 'મોટી સાઇઝ કરો' : 'અસલ કાર્ડ સાઇઝ કરો'));
+        page.realSize ? 'Make larger' : 'Use real card size'));
       act.append(button(key('split'), () => {
         pages.splice(i, 1, ...page.photos.map(p => newPage([p])));
         drawPages();
-      }, 'અલગ પેજ કરો'));
+      }, 'Split into two pages'));
     }
   } else {
     act.append(
-      button(key('crop0'), () => openCrop(page.photos[0]), 'ક્રોપ', 'crop'),
+      button(key('crop0'), () => openCrop(page.photos[0]), 'Crop', 'crop'),
       button(key('turn'), () => work(async () => {
         const p = page.photos[0];
         p.rot = (p.rot + 1) % 4;
         p.quad = turnQuad(p.quad);
         await renderPhoto(p);
-      }), 'ફેરવો', 'rotate'));
+      }), 'Rotate', 'rotate'),
+      button(key('change0'), () => changePhoto(page.photos[0]), 'Change photo', 'photo', 'Change'),
+      button(key('remove0'), () => removePage(page), 'Remove page', 'trash', 'Remove'));
     const after = pages[i + 1];
     if (after && !after.combo) {
       act.append(button(key('join'), () => {
         pages.splice(i, 2, newPage([page.photos[0], after.photos[0]], true));
         drawPages();
-      }, 'પછીના પેજ સાથે જોડો', 'cards'));
+      }, 'Combine with next page', 'cards'));
     }
   }
 
   if (page.photos.some(Boolean)) {
-    act.append(button(key('image'), () => saveImage(page), 'ઇમેજ ડાઉનલોડ', 'down'));
+    act.append(button(key('image'), () => saveImage(page), 'Download image', 'down'));
   }
   if (!page.combo) {
     const part = visiblePart(page.photos[0], boxes[0].w, boxes[0].h), { out } = page.photos[0];
     const lost = Math.round(100 * (1 - part.w * part.h / (out.w * out.h)));
-    if (lost > 0) act.prepend(el('p', {}, `ધ્યાન આપો: કિનારીનો ${lost}% ભાગ કપાય છે.`));
+    if (lost > 0) act.prepend(el('p', {}, `Note: ${lost}% of the photo is cut off at the edges.`));
   }
 
-  return el('li', {},
-    el('div', { className: 'num' }, `પેજ ${i + 1}`,
-      el('div', {}, prev, next, button(key('del'), () => removePage(page), 'પેજ કાઢી નાખો', 'trash', false))),
+  return el('li', { page },
+    el('div', { className: 'num' }, `Page ${i + 1}`,
+      el('div', {}, prev, next, button(key('del'), () => removePage(page), 'Delete page', 'trash', false))),
     sheet, act);
 }
 
@@ -328,11 +339,74 @@ function removePage(page) {
   const at = pages.indexOf(page);
   pages.splice(at, 1);
   drawPages();
-  toast('પેજ કાઢી નાખ્યું', {
+  toast('Page deleted', {
     undo() { pages.splice(Math.min(at, pages.length), 0, page); drawPages(); },
     expire() { page.photos.forEach(p => p && URL.revokeObjectURL(p.out.url)); },
   });
 }
+
+// ---------- changing and removing one photo ----------
+
+const release = photo => URL.revokeObjectURL(photo.out.url);
+
+function removePhoto(page, s) {
+  const photo = page.photos[s];
+  page.photos[s] = null;
+  page.realSize = false;   // at card size the empty side would be too small to tap
+  drawPages();
+  toast(`${SIDE[s]} photo removed`, {
+    undo() {
+      const at = page.photos[s] ? page.photos.indexOf(null) : s;
+      if (pages.includes(page) && at >= 0) page.photos[at] = photo;
+      else pages.push(newPage([photo]));
+      drawPages();
+    },
+    expire: () => release(photo),
+  });
+}
+
+// Puts one photo in the place of another, wherever that photo is by now.
+function replacePhoto(old, fresh) {
+  const page = pages.find(p => p.photos.includes(old));
+  if (!page) return false;
+  page.photos[page.photos.indexOf(old)] = fresh;
+  return true;
+}
+
+function changeTo(old, fresh) {
+  if (!replacePhoto(old, fresh)) return;
+  toast('Photo changed', {
+    undo() { if (replacePhoto(fresh, old)) release(fresh); drawPages(); },
+    expire: () => release(old),
+  });
+}
+
+let changing = null;
+
+function changePhoto(photo) {
+  changing = photo;
+  $('change').showModal();
+}
+
+function pickChange(input) {
+  const old = changing;
+  $('change').close();
+  pick(input, ([file]) => work(async () => {
+    let fresh;
+    try {
+      fresh = await importPhoto(file);
+    } catch (e) {
+      console.error(e);
+      toast('That file could not be opened. Choose a JPG or PNG photo.');
+      return;
+    }
+    changeTo(old, fresh);
+  }));
+}
+
+$('changeGallery').onclick = () => pickChange($('pickOne'));
+$('changeCamera').onclick = () => pickChange($('pickCamera'));
+$('changeCancel').onclick = () => $('change').close();
 
 // ---------- adding photos ----------
 
@@ -344,7 +418,7 @@ function pick(input, fn) {
   input.click();
 }
 
-for (const input of [$('pickMany'), $('pickCamera'), $('pickPdf')]) {
+for (const input of [$('pickMany'), $('pickOne'), $('pickCamera'), $('pickPdf')]) {
   input.onchange = () => { const files = [...input.files]; if (files.length) onPicked(files); };
 }
 
@@ -352,7 +426,7 @@ function addFiles(files, place) {
   return work(async () => {
     let failed = 0;
     for (const [n, file] of files.entries()) {
-      if (files.length > 1) toast(`ફોટો ${n + 1} / ${files.length} ઉમેરાય છે…`);
+      if (files.length > 1) toast(`Adding photo ${n + 1} of ${files.length}…`);
       try {
         place(await importPhoto(file));
         drawPages();
@@ -361,8 +435,8 @@ function addFiles(files, place) {
         failed++;
       }
     }
-    if (failed) toast(`${failed} ફાઇલ ખૂલી નહીં. JPG કે PNG ફોટો પસંદ કરો.`);
-    else if (files.length > 1) toast(`${files.length} ફોટા ઉમેરાયા`);
+    if (failed) toast(`${count(failed, 'file')} could not be opened. Choose JPG or PNG photos.`);
+    else if (files.length > 1) toast(`${files.length} photos added`);
   });
 }
 
@@ -375,6 +449,86 @@ const pickFor = (page, side, camera) => pick($(camera ? 'pickCamera' : 'pickMany
     if (s >= 0) page.photos[s] = photo;
     else pages.push(newPage([photo]));
   }));
+
+// ---------- drag and drop from the computer ----------
+
+// What a drop at this spot would do: { node to highlight, hint, page, side }.
+function dropTarget(e) {
+  const card = e.target.closest?.('#pages li');
+  if (!card) return { node: $('pagesArea'), hint: 'Drop to add as new pages' };
+  const { page } = card;
+  if (!page.combo) return { node: card, page, side: 1, hint: 'Drop to add to this page' };
+  // The side nearest to the pointer, so that the whole card accepts a drop.
+  const nodes = [...card.querySelector('.sheet').children];
+  const far = nodes.map(n => {
+    const b = n.getBoundingClientRect();
+    return Math.hypot(e.clientX - b.x - b.width / 2, e.clientY - b.y - b.height / 2);
+  });
+  const side = far[1] < far[0] ? 1 : 0;
+  const hint = page.photos[side] ? `Drop to replace the ${SIDE[side].toLowerCase()} photo`
+                                 : `Drop to add as the ${SIDE[side].toLowerCase()}`;
+  return { node: nodes[side], page, side, hint };
+}
+
+function showDrop(target) {
+  document.querySelector('.drop')?.classList.remove('drop');
+  $('dropHint').hidden = !target;
+  if (!target) return;
+  target.node.classList.add('drop');
+  $('dropHint').textContent = target.hint;
+}
+
+const hasFiles = e => e.dataTransfer?.types.includes('Files');
+const canDrop = () => !busy && !document.querySelector('dialog[open]');
+
+document.addEventListener('dragover', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();   // also stops the browser from opening the file in place of the app
+  e.dataTransfer.dropEffect = canDrop() ? 'copy' : 'none';
+  showDrop(canDrop() ? dropTarget(e) : null);
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) showDrop(null); });
+document.addEventListener('drop', async e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  showDrop(null);
+  if (!canDrop()) return;
+  const { page, side } = dropTarget(e);
+  const files = [...e.dataTransfer.files];
+  const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+  const photos = files.filter(f => !isPdf(f)), pdfs = files.filter(isPdf);
+  if (photos.length) await (page ? dropOnPage(photos, page, side) : addSingles(photos));
+  if (pdfs.length) await addPdfs(pdfs);
+});
+
+// The first photo goes where it was dropped; more photos fill an empty side or become new pages.
+function dropOnPage(files, page, side) {
+  let first = true;
+  return addFiles(files, photo => {
+    const at = page.photos[side] === null ? side : page.photos.indexOf(null);
+    if (first && !page.combo) {
+      page.combo = true;
+      page.photos.push(photo);
+      toast('Photo added to the page', {
+        undo() {
+          if (!pages.includes(page) || !page.photos.includes(photo)) return;
+          page.photos = page.photos.filter(p => p && p !== photo);
+          page.combo = false;
+          if (!page.photos.length) pages.splice(pages.indexOf(page), 1);
+          release(photo);
+          drawPages();
+        },
+      });
+    } else if (first && page.photos[side]) {
+      changeTo(page.photos[side], photo);
+    } else if (at >= 0) {
+      page.photos[at] = photo;
+    } else {
+      pages.push(newPage([photo]));
+    }
+    first = false;
+  });
+}
 
 // ---------- uploaded PDFs ----------
 
@@ -432,14 +586,14 @@ async function importPdf(file) {
       cancelled = true;
       task.destroy();
     } else {
-      toast('PDF ખૂલે છે…');
+      toast('Opening PDF…');
       retry(value);
     }
   };
   try {
     const doc = await task.promise;
     for (let n = 1; n <= doc.numPages; n++) {
-      toast(`PDF પેજ ${n} / ${doc.numPages} ઉમેરાય છે…`);
+      toast(`Adding PDF page ${n} of ${doc.numPages}…`);
       const page = await doc.getPage(n);
       const size = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: MAX_SIDE / Math.max(size.width, size.height) });
@@ -460,7 +614,7 @@ async function importPdf(file) {
 
 const addPdfs = files => work(async () => {
   let added = 0, failed = 0;
-  toast('PDF ખૂલે છે…');
+  toast('Opening PDF…');
   for (const file of files) {
     const before = pages.length;
     try {
@@ -472,9 +626,9 @@ const addPdfs = files => work(async () => {
     }
     drawPages();
   }
-  const done = added ? `${added} પેજ ઉમેરાયા. ` : '';
-  if (failed) toast(`${done}${failed} PDF પૂરી ખૂલી નહીં. ફાઇલ બરાબર છે કે નહીં તે તપાસો.`);
-  else toast(done || 'PDF ઉમેરી નથી');
+  const done = added ? `${count(added, 'page')} added. ` : '';
+  if (failed) toast(`${done}${count(failed, 'PDF')} could not be fully opened. Check that the file is not damaged.`);
+  else toast(done || 'No PDF added');
 });
 
 async function work(fn) {
@@ -487,7 +641,7 @@ async function work(fn) {
     await fn();
   } catch (e) {
     console.error(e);
-    toast('કંઈક ખોટું થયું. ફરી પ્રયત્ન કરો.');
+    toast('Something went wrong. Please try again.');
   } finally {
     busy = false;
     document.body.inert = false;
@@ -549,6 +703,8 @@ async function buildImage(page) {
   return blob;
 }
 
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 const sizeText = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 
 const baseName = () =>
@@ -570,17 +726,17 @@ function save(blob, name) {
 }
 
 $('download').onclick = () => work(async () => {
-  toast('PDF બને છે…');
+  toast('Making the PDF…');
   const blob = await buildPdf(), name = baseName() + '.pdf';
   save(blob, name);
-  toast(`${name} તૈયાર છે (${sizeText(blob.size)})`);
+  toast(`${name} is ready (${sizeText(blob.size)})`);
 });
 
 const saveImage = page => work(async () => {
-  toast('ઇમેજ બને છે…');
+  toast('Making the image…');
   const blob = await buildImage(page), name = imageName(page);
   save(blob, name);
-  toast(`${name} તૈયાર છે (${sizeText(blob.size)})`);
+  toast(`${name} is ready (${sizeText(blob.size)})`);
 });
 
 $('downloadImages').onclick = () => {
@@ -595,11 +751,11 @@ $('imagesEach').onclick = () => {
   work(async () => {
     const ready = filled();
     for (const [i, page] of ready.entries()) {
-      toast(`ઇમેજ ${i + 1} / ${ready.length} ડાઉનલોડ થાય છે…`);
+      toast(`Downloading image ${i + 1} of ${ready.length}…`);
       save(await buildImage(page), imageName(page));
       await new Promise(ok => setTimeout(ok, 500));   // browsers drop downloads that start all at once
     }
-    toast(`${ready.length} ઇમેજ ડાઉનલોડ થઈ`);
+    toast(`${ready.length} images downloaded`);
   });
 };
 
@@ -608,12 +764,12 @@ $('imagesZip').onclick = () => {
   work(async () => {
     const ready = filled(), files = [];
     for (const [i, page] of ready.entries()) {
-      toast(`ઇમેજ ${i + 1} / ${ready.length} બને છે…`);
+      toast(`Making image ${i + 1} of ${ready.length}…`);
       files.push({ name: imageName(page), blob: await buildImage(page) });
     }
     const blob = await makeZip(files), name = baseName() + '.zip';
     save(blob, name);
-    toast(`${name} તૈયાર છે (${sizeText(blob.size)})`);
+    toast(`${name} is ready (${sizeText(blob.size)})`);
   });
 };
 
@@ -859,11 +1015,11 @@ function orderRow(page) {
     saveOrder();
     row.scrollIntoView({ block: 'nearest' });
   };
-  const grip = button('', null, 'ખેંચીને ખસેડો', 'grip', false);
+  const grip = button('', null, 'Drag to move', 'grip', false);
   grip.className = 'grip';
   grip.tabIndex = -1;   // keyboard users have the arrows
   grip.onpointerdown = e => startRowDrag(e, row, grip);
-  row.append(button('', step(-1), 'ઉપર લો', 'up', false), button('', step(1), 'નીચે લો', 'dn', false), grip);
+  row.append(button('', step(-1), 'Move up', 'up', false), button('', step(1), 'Move down', 'dn', false), grip);
   row.page = page;
   return row;
 }
@@ -872,7 +1028,7 @@ function saveOrder() {
   const rows = [...$('orderList').children];
   pages = rows.map(r => r.page);
   rows.forEach((r, i) => {
-    r.querySelector('b').textContent = `પેજ ${i + 1}`;
+    r.querySelector('b').textContent = `Page ${i + 1}`;
     const [up, down] = r.querySelectorAll('button');
     up.disabled = i === 0;
     down.disabled = i === rows.length - 1;
@@ -943,9 +1099,9 @@ $('addCombo').onclick = () => {
   $('pages').lastElementChild.scrollIntoView({ block: 'center' });
 };
 const PAGE_HELP = {
-  a4: 'આખો ફોટો દેખાય છે અને આજુબાજુ સફેદ જગ્યા રહે છે.',
-  fill: 'ફોટો આખું A4 ભરે છે, એટલે કિનારી થોડી કપાઈ શકે. ફ્રન્ટ + બેક કપાતા નથી, તેથી તેમાં થોડી સફેદ જગ્યા રહી શકે.',
-  photo: 'સફેદ જગ્યા નથી રહેતી અને કંઈ કપાતું નથી, પણ પેજ A4 નથી રહેતું.',
+  a4: 'The whole photo is shown with white space around it.',
+  fill: 'The photo fills the whole A4 page, so its edges may be cut a little. Front + back is never cut, so some white space may remain.',
+  photo: 'No white space and nothing is cut, but the page is no longer A4.',
 };
 $('pageSize').onchange = () => {
   $('pageSizeHelp').textContent = PAGE_HELP[$('pageSize').value];
