@@ -13,8 +13,10 @@ Turn photos of documents (Aadhaar, PAN, certificates, anything) into one PDF, ri
 - On a computer, drag files in: drop a photo on a page to put it on that page, or elsewhere to add new pages.
 - Change or remove any photo, and swap the front and back of a card.
 - Join two pages into one, or split them again.
-- Choose A4 with a white border, A4 without a border (the photo fills the sheet, so its edges may be cut), or a
-  page shaped like the photo (no border, nothing cut).
+- **Border slider**, 0 to 40 mm, for one page or all of them. With two photos on a page it sets the space around both.
+- **Light**: new photos get Auto light, which evens out shadows and whitens the paper. Each page, or all pages, can
+  also use the original, grayscale or black and white, with a brightness slider.
+- Choose A4 with the whole photo, A4 filled by the photo (its edges may be cut), or a page shaped like the photo.
 - Choose the quality and file name, then download the PDF.
 - Download pages as JPG images that look just like the PDF pages: one page, all of them separately, or in one ZIP.
 

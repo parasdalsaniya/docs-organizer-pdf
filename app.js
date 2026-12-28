@@ -5,7 +5,7 @@
 const $ = id => document.getElementById(id);
 const A4 = { w: 210, h: 297 };
 const CARD = { w: 85.6, h: 54 };          // real size of an Aadhaar or PAN card, in mm
-const MARGIN = 10, GAP = 8;               // mm
+const MARGIN = 10;                        // usual border on A4, in mm
 const MAX_SIDE = 2800;                    // px kept from each photo; keeps phone memory in check
 const QUALITY = {
   high:   { dpi: 300, jpeg: 0.92 },
@@ -15,9 +15,10 @@ const QUALITY = {
 const PDFJS = new URL('vendor/pdfjs-6.5.438/', document.baseURI).href;
 const FULL = () => [[0, 0], [1, 0], [1, 1], [0, 1]];
 
-/* page: { id, combo, stacked, realSize, photos: [photo|null, ...] }
+/* page: { id, combo, stacked, realSize, border: mm or null, photos: [photo|null, ...] }
    A page of an uploaded PDF is a photo with sheet: true.
-   photo: { src: Blob, rot: 0..3, quad: 4 corners (0..1, on the rotated photo), free, out: { url, w, h } } */
+   photo: { src: Blob, rot: 0..3, quad: 4 corners (0..1, on the rotated photo), free,
+            look: { mode, level }, out: { url, w, h } } */
 let pages = [];
 let nextId = 1;
 let busy = false;
@@ -61,8 +62,11 @@ async function importPhoto(file) {
 
 async function photoFrom(canvas, sheet = false) {
   const src = await toBlob(canvas, 0.94);
-  const out = { url: URL.createObjectURL(src), w: canvas.width, h: canvas.height };
-  return { src, rot: 0, quad: FULL(), free: false, sheet, out };
+  // PDF pages are usually clean already, so they keep their look unless one was chosen for all pages.
+  const look = sheet && !lookChosen ? { mode: 'none', level: 0 } : { ...lookForAll };
+  const shown = light(canvas, look) ? await toBlob(canvas, 0.94) : src;
+  const out = { url: URL.createObjectURL(shown), w: canvas.width, h: canvas.height };
+  return { src, rot: 0, quad: FULL(), free: false, sheet, look, out };
 }
 
 const isWhole = photo => photo.quad.flat().join() === FULL().flat().join();
@@ -85,6 +89,7 @@ async function renderPhoto(photo) {
   const base = await rotatedCanvas(photo);
   const px = photo.quad.map(([x, y]) => [x * base.width, y * base.height]);
   const cut = photo.free ? straighten(base, px) : cutRect(base, px);
+  light(cut, photo.look);
   const url = URL.createObjectURL(await toBlob(cut, 0.94));
   if (photo.out) URL.revokeObjectURL(photo.out.url);
   photo.out = { url, w: cut.width, h: cut.height };
@@ -136,6 +141,121 @@ function straighten(base, [a, b, c, d]) {
   return out;
 }
 
+// ---------- light ----------
+
+let lookForAll = { mode: 'auto', level: 0 };   // new photos get this
+let lookChosen = false;                        // true once the person has set it
+
+/* How bright the paper is across the photo, as a coarse grid of luminance (0..255). Each cell takes its bright
+   pixels; dark areas smaller than about a third of the photo, such as a portrait, do not count as shadow. */
+function paperLight(d, W, H) {
+  const cell = Math.max(W, H) / 24;
+  const gw = Math.max(2, Math.round(W / cell)), gh = Math.max(2, Math.round(H / cell));
+  const step = Math.max(1, Math.round(cell / 24));
+  const hist = new Uint32Array(gw * gh * 256), total = new Uint32Array(gw * gh);
+  for (let y = 0; y < H; y += step) {
+    const gy = Math.min(gh - 1, y * gh / H | 0);
+    for (let x = 0; x < W; x += step) {
+      const p = (y * W + x) * 4, c = gy * gw + Math.min(gw - 1, x * gw / W | 0);
+      hist[c * 256 + (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29 >> 8)]++;
+      total[c]++;
+    }
+  }
+  let grid = Float32Array.from(total, (n, c) => {
+    let v = 255;
+    for (let left = n * 0.1; v > 0 && (left -= hist[c * 256 + v]) > 0;) v--;
+    return v;
+  });
+  const spread = (r, fn) => {
+    grid = grid.map((_, c) => {
+      const cx = c % gw, cy = c / gw | 0, near = [];
+      for (let y = Math.max(0, cy - r); y <= Math.min(gh - 1, cy + r); y++) {
+        for (let x = Math.max(0, cx - r); x <= Math.min(gw - 1, cx + r); x++) near.push(grid[y * gw + x]);
+      }
+      return fn(near);
+    });
+  };
+  const mean = a => a.reduce((n, v) => n + v, 0) / a.length;
+  // Widen the bright cells, then shrink them back: text and pictures get covered, shadow edges stay in place.
+  spread(3, a => Math.max(...a));
+  spread(3, a => Math.min(...a));
+  spread(1, mean);
+  spread(1, mean);
+  // The average colour of the pixels that are about as bright as the paper around them.
+  const sum = [0, 0, 0];
+  for (let y = 0; y < H; y += step) {
+    for (let x = 0; x < W; x += step) {
+      const p = (y * W + x) * 4, paper = grid[(y * gh / H | 0) * gw + (x * gw / W | 0)];
+      if (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29 > 0.9 * 256 * paper) for (const k of [0, 1, 2]) sum[k] += d[p + k];
+    }
+  }
+  // Corrects yellow indoor light well, but blue only a little, since cards such as PAN really are blue.
+  const grey = (sum[0] + sum[1] + sum[2]) / 3;
+  const tint = sum.map((v, k) => Math.min(k === 2 ? 1.25 : 1.06, Math.max(0.9, v ? grey / v : 1)));
+  return { grid, gw, gh, tint };
+}
+
+// Evens out shadows and brightens the paper, in place. Returns false when there is nothing to change.
+function light(canvas, { mode, level }) {
+  if (mode === 'none' && !level) return false;
+  const W = canvas.width, H = canvas.height;
+  const g = canvas.getContext('2d'), image = g.getImageData(0, 0, W, H), d = image.data;
+  const gamma = 2 ** (-level / 50);
+  if (mode === 'none') {
+    const curve = Uint8ClampedArray.from({ length: 256 }, (_, v) => 255 * (v / 255) ** gamma + 0.5);
+    for (let p = 0; p < d.length; p += 4) for (let k = 0; k < 3; k++) d[p + k] = curve[d[p + k]];
+    g.putImageData(image, 0, 0);
+    return true;
+  }
+
+  const { grid, gw, gh, tint } = paperLight(d, W, H);
+  // Output tone for a pixel, by its share of the paper's brightness (0..1.5 in 1/1000 steps).
+  const [lo, hi] = mode === 'bw' ? [0.5, 0.82] : [0.1, 0.94];
+  const tone = Uint8ClampedArray.from({ length: 1501 }, (_, i) => {
+    const t = Math.min(1, Math.max(0, (i / 1000 - lo) / (hi - lo)));
+    const s = t * t * (3 - 2 * t);
+    return 255 * (mode === 'bw' ? s : 0.65 * t + 0.35 * s) ** gamma + 0.5;
+  });
+  for (let y = 0, p = 0; y < H; y++) {
+    const fy = Math.min(gh - 1, Math.max(0, (y + 0.5) * gh / H - 0.5)), y0 = fy | 0, y1 = Math.min(gh - 1, y0 + 1);
+    const ty = fy - y0;
+    for (let x = 0; x < W; x++, p += 4) {
+      const fx = Math.min(gw - 1, Math.max(0, (x + 0.5) * gw / W - 0.5)), x0 = fx | 0, x1 = Math.min(gw - 1, x0 + 1);
+      const tx = fx - x0;
+      const top = grid[y0 * gw + x0] * (1 - tx) + grid[y0 * gw + x1] * tx;
+      const low = grid[y1 * gw + x0] * (1 - tx) + grid[y1 * gw + x1] * tx;
+      const k = 1000 / Math.max(45, top * (1 - ty) + low * ty);   // very dark areas are not pushed to white
+      if (mode === 'auto') {
+        // The same gain across the colours keeps stamps, photos and coloured cards true to life.
+        d[p] = tone[Math.min(1500, d[p] * k * tint[0] | 0)];
+        d[p + 1] = tone[Math.min(1500, d[p + 1] * k * tint[1] | 0)];
+        d[p + 2] = tone[Math.min(1500, d[p + 2] * k * tint[2] | 0)];
+      } else {
+        const v = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) / 256;
+        d[p] = d[p + 1] = d[p + 2] = tone[Math.min(1500, v * k | 0)];
+      }
+    }
+  }
+  g.putImageData(image, 0, 0);
+  return true;
+}
+
+// Gives the photos a new look, one at a time so that phones do not run out of memory.
+const relight = (photos, look) => work(async () => {
+  for (const [i, photo] of photos.entries()) {
+    if (photos.length > 1) toast(`Changing light ${i + 1} of ${photos.length}…`);
+    const before = photo.look;
+    photo.look = { ...before, ...look };
+    try {
+      await renderPhoto(photo);
+    } catch (e) {
+      photo.look = before;
+      throw e;
+    }
+  }
+  if (photos.length > 1) toast('Light changed');
+});
+
 // ---------- layout, shared by the on-screen preview and the PDF (all in mm) ----------
 
 // The centred part of the photo that is seen when it covers an area of w by h.
@@ -144,51 +264,56 @@ function visiblePart({ out }, w, h) {
   return { x: (out.w - pw) / 2, y: (out.h - ph) / 2, w: pw, h: ph };
 }
 
-// The page shrinks to the photos: no white border, and nothing is cut off.
-function tightLayout(page) {
+// Border thickness in mm. A page follows the setting for all pages until its own slider is moved.
+let borderForAll = null;
+
+function borderOf(page) {
+  if (page && page.border !== null) return page.border;
+  if (borderForAll !== null) return borderForAll;
+  // An uncropped PDF page already has its own margins.
+  const ownMargins = page && !page.combo && page.photos[0].sheet && isWhole(page.photos[0]);
+  return $('pageSize').value === 'a4' && !ownMargins ? MARGIN : 0;
+}
+
+// The page takes the shape of the photos, plus an even border around and between them.
+function tightLayout(page, b) {
   const size = page.photos.map(p => p ? p.out : CARD);
   if (!page.combo) {
-    const k = A4.w / Math.max(size[0].w, size[0].h), w = size[0].w * k, h = size[0].h * k;
-    return { w, h, boxes: [{ x: 0, y: 0, w, h }] };
+    const k = (A4.w - 2 * b) / Math.max(size[0].w, size[0].h), w = size[0].w * k, h = size[0].h * k;
+    return { w: w + 2 * b, h: h + 2 * b, boxes: [{ x: b, y: b, w, h }] };
   }
   if (page.stacked) {
-    const w = page.realSize ? CARD.w : A4.w;
+    const w = page.realSize ? CARD.w : A4.w - 2 * b;
     const [h0, h1] = size.map(s => s.h * w / s.w);
-    return { w, h: h0 + h1, boxes: [{ x: 0, y: 0, w, h: h0 }, { x: 0, y: h0, w, h: h1 }] };
+    return { w: w + 2 * b, h: h0 + h1 + 3 * b, boxes: [{ x: b, y: b, w, h: h0 }, { x: b, y: h0 + 2 * b, w, h: h1 }] };
   }
-  const w = page.realSize ? 2 * CARD.w : A4.w;
+  const w = page.realSize ? 2 * CARD.w : A4.w - 3 * b;   // both photos together
   const [r0, r1] = size.map(s => s.w / s.h), h = w / (r0 + r1);
-  return { w, h, boxes: [{ x: 0, y: 0, w: r0 * h, h }, { x: r0 * h, y: 0, w: r1 * h, h }] };
+  return { w: w + 3 * b, h: h + 2 * b,
+    boxes: [{ x: b, y: b, w: r0 * h, h }, { x: r0 * h + 2 * b, y: b, w: r1 * h, h }] };
 }
 
 function layout(page) {
-  const only = page.photos[0];
-  const mode = $('pageSize').value;
-  if (mode === 'photo') return tightLayout(page);
-  if (mode === 'fill' && !page.combo) {
-    // The photo covers the whole sheet; whatever does not fit the A4 shape is cut off evenly.
-    const W = only.out.w > only.out.h ? A4.h : A4.w, H = A4.w + A4.h - W;
-    return { w: W, h: H, boxes: [{ x: 0, y: 0, w: W, h: H }] };
-  }
-  if (!page.combo && only.sheet && isWhole(only)) {
-    // An uncropped PDF page already has its own margins, so it fills the A4 sheet.
-    const W = only.out.w > only.out.h ? A4.h : A4.w, H = A4.w + A4.h - W;
-    const k = Math.min(W / only.out.w, H / only.out.h), w = only.out.w * k, h = only.out.h * k;
-    return { w: W, h: H, boxes: [{ x: (W - w) / 2, y: (H - h) / 2, w, h }] };
-  }
+  const only = page.photos[0], mode = $('pageSize').value, b = borderOf(page);
+  if (mode === 'photo') return tightLayout(page, b);
+
+  // Photos filling a sheet, and uncropped PDF pages, may turn the A4 sheet sideways.
+  const turns = !page.combo && (mode === 'fill' || only.sheet && isWhole(only)) && only.out.w > only.out.h;
+  const W = turns ? A4.h : A4.w, H = turns ? A4.w : A4.h;
+  const iw = W - 2 * b, ih = H - 2 * b;
   const cells = [];
-  const margin = mode === 'fill' ? 0 : MARGIN;   // two sides on one sheet are never cut, only enlarged
-  const iw = A4.w - 2 * margin, ih = A4.h - 2 * margin;
   if (!page.combo) {
-    cells.push({ x: margin, y: margin, w: iw, h: ih });
+    cells.push({ x: b, y: b, w: iw, h: ih });
+    // The photo covers the sheet inside the border; what does not fit the shape is cut off evenly.
+    if (mode === 'fill') return { w: W, h: H, boxes: cells };
   } else {
-    const cw = page.realSize ? CARD.w : page.stacked ? iw : (iw - GAP) / 2;
-    const ch = page.realSize ? CARD.h : page.stacked ? (ih - GAP) / 2 : ih;
-    const x = (A4.w - (page.stacked ? cw : 2 * cw + GAP)) / 2;
-    const y = (A4.h - (page.stacked ? 2 * ch + GAP : ch)) / 2;
+    const cw = page.realSize ? CARD.w : page.stacked ? iw : (iw - b) / 2;
+    const ch = page.realSize ? CARD.h : page.stacked ? (ih - b) / 2 : ih;
+    const x = (W - (page.stacked ? cw : 2 * cw + b)) / 2;
+    const y = (H - (page.stacked ? 2 * ch + b : ch)) / 2;
     for (const i of [0, 1]) {
-      cells.push(page.stacked ? { x, y: y + i * (ch + GAP), w: cw, h: ch }
-                              : { x: x + i * (cw + GAP), y, w: cw, h: ch });
+      cells.push(page.stacked ? { x, y: y + i * (ch + b), w: cw, h: ch }
+                              : { x: x + i * (cw + b), y, w: cw, h: ch });
     }
   }
   const boxes = cells.map((cell, i) => {
@@ -198,7 +323,7 @@ function layout(page) {
     const w = photo.out.w * k, h = photo.out.h * k;
     return { x: cell.x + (cell.w - w) / 2, y: cell.y + (cell.h - h) / 2, w, h };
   });
-  return { ...A4, boxes };
+  return { w: W, h: H, boxes };
 }
 
 // ---------- page list ----------
@@ -235,6 +360,7 @@ const SIDE = ['Front', 'Back'];
 function drawPages() {
   const focused = document.activeElement?.dataset?.key;
   $('pages').replaceChildren(...pages.map(pageCard));
+  syncSettings();
   if (focused) $('pages').querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
   const ready = pages.filter(p => p.photos.some(Boolean)).length;
   $('openOrder').hidden = pages.length < 2;
@@ -243,11 +369,51 @@ function drawPages() {
   $('download').disabled = $('downloadImages').disabled = !ready || busy;
 }
 
+function placeBoxes(sheet, page) {
+  const { w, h, boxes } = layout(page);
+  sheet.style.aspectRatio = `${w} / ${h}`;
+  boxes.forEach((box, i) => Object.assign(sheet.children[i].style, {
+    left: box.x / w * 100 + '%', top: box.y / h * 100 + '%',
+    width: box.w / w * 100 + '%', height: box.h / h * 100 + '%',
+  }));
+}
+
+const levelText = v => v > 0 ? `+${v}` : String(v);
+
+// A labelled slider. oninput runs while it moves, onchange once it is let go.
+function slider(key, label, { min, max, value, text, oninput, onchange }) {
+  const out = el('output', {}, text(value));
+  const input = el('input', { type: 'range', key, min, max, step: 1, value,
+    oninput() { out.textContent = text(+input.value); oninput?.(+input.value); },
+    onchange() { onchange(+input.value); } });
+  return el('label', { className: 'ctl' }, el('span', {}, label), input, out);
+}
+
+// The border and light controls on each page.
+function pageControls(page, sheet) {
+  const photos = page.photos.filter(Boolean), key = name => `${page.id}-${name}`;
+  const box = el('div', { className: 'controls' }, slider(key('border'), 'Border', {
+    min: 0, max: 40, value: borderOf(page), text: v => `${v} mm`,
+    oninput(v) { page.border = v; placeBoxes(sheet, page); },
+    onchange: drawPages,
+  }));
+  if (photos.length) {
+    const { mode, level } = photos[0].look;
+    const select = el('select', { key: key('light'), onchange: () => relight(photos, { mode: select.value }) },
+      ...[...$('allLight').options].map(o => el('option', { value: o.value }, o.textContent)));
+    select.value = mode;
+    box.append(
+      el('label', { className: 'ctl' }, el('span', {}, 'Light'), select),
+      slider(key('level'), 'Brightness', { min: -50, max: 50, value: level, text: levelText,
+        onchange: v => relight(photos, { level: v }) }));
+  }
+  return box;
+}
+
 function pageCard(page, i) {
   const { w, h, boxes } = layout(page);
   const sheet = el('div', { className: 'sheet' });
-  sheet.style.aspectRatio = `${w} / ${h}`;
-  boxes.forEach((box, s) => {
+  boxes.forEach((_, s) => {
     const photo = page.photos[s];
     const side = page.combo ? SIDE[s].toLowerCase() + ' ' : '';
     let node;
@@ -260,12 +426,9 @@ function pageCard(page, i) {
         button(`${page.id}-pick${s}`, () => pickFor(page, s, false), `Choose ${side}photo`, 'photo', false),
         button(`${page.id}-cam${s}`, () => pickFor(page, s, true), `Take ${side}photo`, 'camera', false)));
     }
-    Object.assign(node.style, {
-      left: box.x / w * 100 + '%', top: box.y / h * 100 + '%',
-      width: box.w / w * 100 + '%', height: box.h / h * 100 + '%',
-    });
     sheet.append(node);
   });
+  placeBoxes(sheet, page);
 
   const key = name => `${page.id}-${name}`;
   const move = d => () => { pages.splice(i, 1); pages.splice(i + d, 0, page); drawPages(); };
@@ -327,13 +490,20 @@ function pageCard(page, i) {
     if (lost > 0) act.prepend(el('p', {}, `Note: ${lost}% of the photo is cut off at the edges.`));
   }
 
+  // Whole photos rarely have the shape of A4, so white space can remain even with the border at 0.
+  const covered = boxes.reduce((n, b) => n + b.w * b.h, 0) / (w * h);
+  if ($('pageSize').value === 'a4' && borderOf(page) === 0 && !page.realSize && page.photos.every(Boolean) && covered < 0.97) {
+    act.prepend(el('p', {}, 'White space remains because the photo is not shaped like A4.'),
+      button(key('tight'), () => { $('pageSize').value = 'photo'; pageSizeChanged(); }, 'Fit all pages to their photos'));
+  }
+
   return el('li', { page },
     el('div', { className: 'num' }, `Page ${i + 1}`,
       el('div', {}, prev, next, button(key('del'), () => removePage(page), 'Delete page', 'trash', false))),
-    sheet, act);
+    sheet, pageControls(page, sheet), act);
 }
 
-const newPage = (photos, combo = false) => ({ id: nextId++, combo, stacked: true, realSize: false, photos });
+const newPage = (photos, combo = false) => ({ id: nextId++, combo, stacked: true, realSize: false, border: null, photos });
 
 function removePage(page) {
   const at = pages.indexOf(page);
@@ -1099,14 +1269,44 @@ $('addCombo').onclick = () => {
   $('pages').lastElementChild.scrollIntoView({ block: 'center' });
 };
 const PAGE_HELP = {
-  a4: 'The whole photo is shown with white space around it.',
-  fill: 'The photo fills the whole A4 page, so its edges may be cut a little. Front + back is never cut, so some white space may remain.',
-  photo: 'No white space and nothing is cut, but the page is no longer A4.',
+  a4: 'The whole photo is shown. White space can remain where its shape differs from A4.',
+  fill: 'The photo fills the A4 page up to the border, so its edges may be cut a little. Front + back is never cut, so some white space may remain.',
+  photo: 'Only the border you choose is added and nothing is cut, but the page is no longer A4.',
 };
-$('pageSize').onchange = () => {
+function pageSizeChanged() {
   $('pageSizeHelp').textContent = PAGE_HELP[$('pageSize').value];
   drawPages();
+}
+$('pageSize').onchange = pageSizeChanged;
+
+// ---------- settings for all pages ----------
+
+const allPhotos = () => pages.flatMap(p => p.photos.filter(Boolean));
+
+function syncSettings() {
+  $('allBorder').value = borderOf(null);
+  $('allBorderOut').textContent = `${borderOf(null)} mm`;
+  $('allLight').value = lookForAll.mode;
+  $('allLevel').value = lookForAll.level;
+  $('allLevelOut').textContent = levelText(lookForAll.level);
+}
+
+$('allBorder').oninput = () => {
+  borderForAll = +$('allBorder').value;
+  $('allBorderOut').textContent = `${borderForAll} mm`;
+  for (const page of pages) page.border = null;
+  [...$('pages').children].forEach(li => placeBoxes(li.querySelector('.sheet'), li.page));
 };
+$('allBorder').onchange = drawPages;
+
+function lightAll(look) {
+  lookForAll = { ...lookForAll, ...look };
+  lookChosen = true;
+  relight(allPhotos(), lookForAll);
+}
+$('allLight').onchange = () => lightAll({ mode: $('allLight').value });
+$('allLevel').oninput = () => { $('allLevelOut').textContent = levelText(+$('allLevel').value); };
+$('allLevel').onchange = () => lightAll({ level: +$('allLevel').value });
 $('settings').onsubmit = e => e.preventDefault();
 $('pageSizeHelp').textContent = PAGE_HELP[$('pageSize').value];
 window.addEventListener('beforeunload', e => { if (pages.some(p => p.photos.some(Boolean))) e.preventDefault(); });

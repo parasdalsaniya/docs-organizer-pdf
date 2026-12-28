@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#ffc629">
 <title>Docs Organizer &amp; PDF</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <svg hidden aria-hidden="true">
@@ -49,13 +49,25 @@
   <form id="settings">
     <label for="fileName">File name</label>
     <input id="fileName" type="text" value="documents" maxlength="80" autocomplete="off" spellcheck="false">
-    <label for="pageSize">Page and border</label>
+    <label for="pageSize">Page size</label>
     <select id="pageSize">
-      <option value="a4">A4, with white border</option>
-      <option value="fill">A4, no border</option>
-      <option value="photo">Page fits the photo, no border</option>
+      <option value="a4">A4, whole photo</option>
+      <option value="fill">A4, photo fills the page</option>
+      <option value="photo">Page fits the photo</option>
     </select>
     <p id="pageSizeHelp"></p>
+    <fieldset>
+      <legend>All pages</legend>
+      <label class="ctl"><span>Border</span><input id="allBorder" type="range" min="0" max="40" step="1"><output id="allBorderOut"></output></label>
+      <label class="ctl"><span>Light</span><select id="allLight">
+        <option value="none">Original</option>
+        <option value="auto">Auto light</option>
+        <option value="gray">Grayscale</option>
+        <option value="bw">Black and white</option>
+      </select></label>
+      <label class="ctl"><span>Brightness</span><input id="allLevel" type="range" min="-50" max="50" step="1"><output id="allLevelOut"></output></label>
+      <p>These change every page. Each page also has its own controls.</p>
+    </fieldset>
     <label for="quality">Quality</label>
     <select id="quality">
       <option value="high">Best, large file</option>
@@ -138,6 +150,6 @@
 <input id="pickCamera" type="file" accept="image/*" capture="environment" hidden>
 
 <script src="vendor/jspdf-4.2.1.umd.min.js" defer></script>
-<script src="app.js?v=4" defer></script>
+<script src="app.js?v=5" defer></script>
 </body>
 </html>
